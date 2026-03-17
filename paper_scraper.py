@@ -21,22 +21,38 @@ from deep_translator import GoogleTranslator
 # ─────────────────────────── 翻译工具 ───────────────────────────
 
 def translate_to_chinese(text: str, max_retries: int = 3) -> str:
-    """将英文文本翻译为中文，失败时返回原文"""
+    """将英文文本翻译为中文，依次尝试Google和MyMemory，失败时返回原文"""
     if not text or not text.strip():
         return ""
-    # 截断过长文本（GoogleTranslator 限制约5000字符）
+    # 截断过长文本（翻译服务限制约5000字符）
     text = text[:4800]
+
+    # 方法1: Google翻译
     for attempt in range(max_retries):
         try:
             translator = GoogleTranslator(source="en", target="zh-CN")
             result = translator.translate(text)
-            return result if result else text
-        except Exception as e:
+            if result and result != text:
+                return result
+            break  # 返回了原文，尝试下一个方法
+        except Exception:
             if attempt < max_retries - 1:
                 time.sleep(2 ** attempt)
-            else:
-                print(f"  [警告] 翻译失败: {e}")
-                return text
+
+    # 方法2: MyMemory翻译（免费API，无需密钥）
+    for attempt in range(max_retries):
+        try:
+            from deep_translator import MyMemoryTranslator
+            translator = MyMemoryTranslator(source="en-GB", target="zh-CN")
+            result = translator.translate(text[:500])  # MyMemory限制500字符
+            if result and result != text[:500]:
+                return result
+            break
+        except Exception:
+            if attempt < max_retries - 1:
+                time.sleep(2 ** attempt)
+
+    print(f"  [警告] 翻译失败，返回英文原文")
     return text
 
 
@@ -142,8 +158,9 @@ def fetch_arxiv(keywords: str, from_date: str, until_date: str, max_results: int
     until_dt = until_date.replace("-", "") + "2359"
 
     base_url = "http://export.arxiv.org/api/query"
-    query = keywords.replace(" ", "+AND+")
-    search_query = f"all:{query}+AND+submittedDate:[{from_dt}+TO+{until_dt}]"
+    # 使用空格而非+号，requests会自动做URL编码
+    query = keywords.replace(" ", " AND ")
+    search_query = f"all:{query} AND submittedDate:[{from_dt} TO {until_dt}]"
 
     start = 0
     batch = min(max_results, 100)
@@ -246,13 +263,13 @@ def fetch_biorxiv(keywords: str, from_date: str, until_date: str, max_results: i
             if not collection:
                 break
 
-            kw_lower = keywords.lower()
+            kw_terms = [kw.strip().lower() for kw in keywords.split(",") if kw.strip()]
             for item in collection:
                 title = item.get("title", "")
                 abstract = item.get("abstract", "")
                 # 关键词过滤（bioRxiv API不支持全文检索，需本地过滤）
                 combined = (title + " " + abstract).lower()
-                if any(kw.strip().lower() in combined for kw in kw_lower.split(",")):
+                if any(kw in combined for kw in kw_terms):
                     authors_raw = item.get("authors", "")
                     authors = "; ".join(authors_raw.split(";")[:5])
                     if len(authors_raw.split(";")) > 5:
